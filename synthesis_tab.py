@@ -17,7 +17,7 @@ from tkinter import filedialog, ttk
 
 import devices_config as cfg
 from column_parser import build_column_sequence, read_sequence, load_monomer_protocol
-from dmd_mask_builder import build_all_masks_from_list
+from dmd_mask_builder import build_all_masks_from_list, build_all_masks, load_feature_sequences
 from dmd_array_sequence import build_dmd_array_steps
 from synthesis_mode import build_context, COLUMN, DMD_ARRAY
 import dmd_uv_state
@@ -452,23 +452,23 @@ class SynthesisTab:
         log_vsb.pack(side="left", fill="y")
 
     def _build_dmd_viewer(self, parent):
-        self.dmd_viewer_frame = ttk.LabelFrame(parent, text="DMD Live Mask", padding=10)
-        self.dmd_viewer_frame.pack(side="left", fill="both", padx=(0, 5))
-
-        # Column 모드의 "Sequence Progress" 상자와 DMD 모드의 "DMD Live
-        # Mask" 상자는 내용물(텍스트 줄 수 vs 이미지 높이)이 달라서 그냥
-        # 두면 dmd_viewer_frame 자체의 자연 크기가 모드마다 달라짐. 그래서
-        # 내용물을 고정 크기 컨테이너(dmd_viewer_content) 안에 넣고
-        # pack_propagate(False)로 안쪽 내용과 무관하게 바깥 크기를 고정함 -
-        # 모드를 바꿔도 이 박스 크기 자체는 항상 동일하게 유지됨.
-        self.dmd_viewer_content = tk.Frame(self.dmd_viewer_frame, width=380, height=420)
-        self.dmd_viewer_content.pack(fill="both", expand=True)
-        self.dmd_viewer_content.pack_propagate(False)
+        # Column 모드의 "Sequence Progress" 상자와 DMD 모드의 "Loaded
+        # Sequences" + "DMD Live Mask" 상자는 내용물이 달라서 그냥 두면
+        # 바깥 컨테이너 자연 크기가 모드마다 달라짐. 그래서 고정 크기
+        # 컨테이너(dmd_viewer_outer) 안에 넣고 pack_propagate(False)로
+        # 안쪽 내용과 무관하게 바깥 크기를 고정함 - 모드를 바꿔도 이 영역
+        # 자체는 항상 동일하게 유지됨. 이 컨테이너 자체는 테두리/제목이
+        # 없는 평범한 Frame이고, 제목이 붙은 박스는 그 안의 LabelFrame들임
+        # (DMD 모드에서 "전체가 하나의 DMD Live Mask 박스"처럼 보이던 문제 -
+        # 서열 목록 박스와 마스크 이미지 박스를 각각 별도 제목으로 분리).
+        self.dmd_viewer_outer = tk.Frame(parent, width=380, height=430)
+        self.dmd_viewer_outer.pack(side="left", fill="both", padx=(0, 5))
+        self.dmd_viewer_outer.pack_propagate(False)
 
         # Column 모드에서는 DMD가 아예 안 쓰이므로, 그 자리에 "지금 어느
         # 염기를 합성 중인지" 보여주는 서열 뷰를 대신 넣음 - 전체 서열을
         # 쭉 보여주고 현재 진행 중인 염기만 다른 색으로 강조
-        self.sequence_view_frame = ttk.Frame(self.dmd_viewer_content)
+        self.sequence_view_frame = ttk.LabelFrame(self.dmd_viewer_outer, text="Sequence Progress", padding=10)
         self.sequence_text = tk.Text(
             self.sequence_view_frame, height=10, width=40, wrap="char",
             state="disabled", bg="white", font=("Consolas", 11)
@@ -480,11 +480,11 @@ class SynthesisTab:
                   font=("Segoe UI", 9)).pack(anchor="w", pady=(5, 0))
         self.loaded_sequence = ""
 
-        # DMD Array 모드 전용: Column 모드의 "전체 서열" 표시와 같은 자리에,
-        # 위쪽엔 "로드된 서열 목록 전체"(한 줄에 서열 하나씩), 아래쪽엔
-        # 실제 DMD 마스크 이미지를 같이 보여줌 - 둘 다 한 화면에서 같이
-        # 확인할 수 있게 패널을 반으로 나눔.
-        self.dmd_sequence_frame = ttk.Frame(self.dmd_viewer_content)
+        # DMD Array 모드 전용 - 위: 로드된 서열(목록 또는 Feature 격자)을
+        # 그대로 보여주는 별도 박스, 아래: 실제 DMD 마스크 이미지를 보여주는
+        # 별도 박스. 제목이 각자 있어서 "이 둘이 서로 다른 내용"임이
+        # 한눈에 구분됨 (하나의 "DMD Live Mask" 박스 안에 섞여 있지 않음).
+        self.dmd_sequence_frame = ttk.LabelFrame(self.dmd_viewer_outer, text="Loaded Sequences", padding=8)
         self.dmd_sequence_text = tk.Text(
             self.dmd_sequence_frame, height=7, width=40, wrap="none",
             state="disabled", bg="white", font=("Consolas", 10)
@@ -492,10 +492,10 @@ class SynthesisTab:
         self.dmd_sequence_text.pack(fill="both", expand=True)
         self.dmd_sequence_info_var = tk.StringVar(value="No sequence list loaded")
         ttk.Label(self.dmd_sequence_frame, textvariable=self.dmd_sequence_info_var,
-                  font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 6))
+                  font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 0))
         self.loaded_dmd_sequence_list = []
 
-        self.dmd_viewer_body = ttk.Frame(self.dmd_viewer_content)
+        self.dmd_viewer_body = ttk.LabelFrame(self.dmd_viewer_outer, text="DMD Live Mask", padding=8)
 
         self.dmd_image_label = tk.Label(self.dmd_viewer_body, bg="white",
                                          width=40, height=14)
@@ -510,8 +510,6 @@ class SynthesisTab:
         nav_row.pack(fill="x", pady=(5, 0))
         ttk.Button(nav_row, text="Previous", command=lambda: self._preview_mask(-1)).pack(side="left")
         ttk.Button(nav_row, text="Next", command=lambda: self._preview_mask(1)).pack(side="left", padx=5)
-        ttk.Button(nav_row, text="Test Pattern (DPEG)",
-                   command=self._on_dmd_test_pattern_dpeg).pack(side="left", padx=5)
 
         self.mask_results = []
         self.mask_preview_index = 0
@@ -521,11 +519,9 @@ class SynthesisTab:
         if self.mode_var.get() == COLUMN:
             self.dmd_sequence_frame.pack_forget()
             self.dmd_viewer_body.pack_forget()
-            self.dmd_viewer_frame.configure(text="Sequence Progress")
             self.sequence_view_frame.pack(fill="both", expand=True)
         else:
             self.sequence_view_frame.pack_forget()
-            self.dmd_viewer_frame.configure(text="DMD Live Mask")
             self.dmd_sequence_frame.pack(fill="both", expand=True, pady=(0, 6))
             self.dmd_viewer_body.pack(fill="both", expand=True)
 
@@ -559,6 +555,35 @@ class SynthesisTab:
         self.dmd_sequence_text.configure(state="disabled")
         self.dmd_sequence_info_var.set(f"{len(sequence_list)} sequences loaded")
 
+    def _render_dmd_feature_grid(self, grid, rows, cols):
+        """손으로 채운 Feature 격자 CSV를 로드했을 때(예: DPEG 데모) - 실제
+        서열 내용이 아니라 격자 모양 자체(어떤 칸이 채워져 있는지)를
+        ASCII로 보여줌. "정말 의도한 모양대로 로드됐는지"를 서열 글자보다
+        모양으로 확인하는 게 더 직관적이라 이렇게 함."""
+        self.loaded_dmd_sequence_list = grid
+        ascii_rows = []
+        for r in range(rows):
+            row_cells = grid[r * cols:(r + 1) * cols]
+            ascii_rows.append("".join("#" if cell else "." for cell in row_cells))
+        self.dmd_sequence_text.configure(state="normal")
+        self.dmd_sequence_text.delete("1.0", "end")
+        self.dmd_sequence_text.insert("1.0", "\n".join(ascii_rows))
+        self.dmd_sequence_text.configure(state="disabled")
+        active = sum(1 for cell in grid if cell)
+        self.dmd_sequence_info_var.set(f"Feature grid {cols}x{rows}  ({active} active)")
+
+    def _is_feature_grid_csv(self, path):
+        """Sequence List 파일이 한 줄에 서열 하나(쉼표 없음)인지, 아니면
+        사람이 손으로 채운 2차원 Feature 격자 CSV(행마다 쉼표로 구분된
+        여러 칸)인지 구분. 실제 DNA 서열에는 쉼표가 올 수 없으므로, 첫
+        비어있지 않은 줄에 칸이 2개 이상이면 격자 CSV로 판단함."""
+        import csv
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            for row in csv.reader(f):
+                if row:
+                    return len(row) > 1
+        return False
+
     def _preview_mask(self, direction):
         if not self.mask_results:
             return
@@ -568,32 +593,6 @@ class SynthesisTab:
         self._show_mask_image(bmp_path,
                                f"Mask {self.mask_preview_index + 1}/{len(self.mask_results)}  "
                                f"Base: {base}")
-
-    def _on_dmd_test_pattern_dpeg(self):
-        """지금 입력된 DMD Width/Height 그대로 'DPEG' 글자 BMP를 새로 만들어
-        미리보기에 띄우고, 연결된 DMD(Mock/실기)에도 그대로 띄움 - 실제
-        해상도로 글자가 잘 나오는지 한 번에 확인하는 용도. dmd_display.py의
-        text_image()(5x7 블록 폰트, Manual Control의 'Text (TEST)' 패턴과
-        같은 폰트)를 그대로 재사용함 - 폰트를 새로 만들 필요 없음."""
-        from dmd_display import text_image
-
-        cols, rows = self.pixel_w_var.get(), self.pixel_h_var.get()
-        out_dir = os.path.join("logs", "masks_tmp")
-        os.makedirs(out_dir, exist_ok=True)
-        path = os.path.join(out_dir, f"test_dpeg_{cols}x{rows}.bmp")
-        text_image(cols, rows, text="DPEG").convert("RGB").save(path, "BMP")
-
-        self._show_mask_image(path, f"Test Pattern: DPEG  ({cols}x{rows})")
-
-        dmd = dmd_uv_state.dmd
-        if dmd is not None:
-            threading.Thread(target=self._dmd_test_display_worker, args=(dmd, path), daemon=True).start()
-
-    def _dmd_test_display_worker(self, dmd, path):
-        try:
-            dmd.display_image(path)
-        except Exception as e:
-            self._log(f"[DMD Test] Display failed: {e}")
 
     def _dmd_preview_size(self):
         """DMD Width/Height 입력값 그대로의 종횡비를 유지하면서, 미리보기
@@ -609,7 +608,11 @@ class SynthesisTab:
         from PIL import Image, ImageTk
         target_w, target_h = self._dmd_preview_size()
         try:
-            img = Image.open(bmp_path).resize((target_w, target_h), Image.NEAREST)
+            # BMP는 mode "1"(1비트 흑백)로 저장돼 있는데, 그 상태 그대로
+            # ImageTk.PhotoImage에 넘기면 Tk가 X11 비트맵 전경/배경 관례
+            # (1=검정)로 해석해서 흰색=ON/검정=OFF 마스크가 화면에서 반전돼
+            # 보임 - "RGB"로 먼저 바꿔야 실제 데이터 그대로(흰색=ON) 보임.
+            img = Image.open(bmp_path).convert("RGB").resize((target_w, target_h), Image.NEAREST)
             self._dmd_photo = ImageTk.PhotoImage(img)
             self.dmd_image_label.configure(image=self._dmd_photo, text="",
                                             width=target_w, height=target_h)
@@ -1359,18 +1362,39 @@ class SynthesisTab:
             if not inp["seqlist_path"] or not inp["dmd_protocol_dir"]:
                 raise ValueError("Please specify both the sequence list file and protocol folder.")
 
-            with open(inp["seqlist_path"], encoding="utf-8-sig") as f:
-                sequence_list = [line.strip() for line in f if line.strip()]
-            self._render_dmd_sequence_list(sequence_list)
-
             out_dir = os.path.join("logs", "masks_tmp")
-            mask_results = build_all_masks_from_list(
-                sequence_list,
-                pixel_w=inp["pixel_w"], pixel_h=inp["pixel_h"],
-                bin_w=inp["bin_w"], bin_h=inp["bin_h"], border=0,
-                out_dir=out_dir,
-                replicates=inp["replicates"], randomize=inp["randomize"],
-            )
+
+            if self._is_feature_grid_csv(inp["seqlist_path"]):
+                # 사람이 손으로 채운 2차원 Feature 격자 CSV(예: DPEG 데모) -
+                # 한 줄에 서열 하나가 아니라 build_all_masks_from_list로는
+                # 처리할 수 없으므로, 격자를 그대로 읽는 build_all_masks를
+                # 씀. 격자 칸 수와 DMD Width/Height/Bin이 어긋나면 모양이
+                # 깨지므로, 격자 크기 그대로 DMD Width/Height를 맞추고
+                # Bin은 1x1(칸 하나 = 픽셀 하나)로 강제함.
+                grid, rows, cols = load_feature_sequences(inp["seqlist_path"])
+                self.pixel_w_var.set(cols)
+                self.pixel_h_var.set(rows)
+                self.bin_w_var.set(1)
+                self.bin_h_var.set(1)
+                self._log(f"[DMD] Feature grid CSV detected ({cols}x{rows}) - "
+                          f"DMD Width/Height/Bin auto-matched to the grid")
+                self._render_dmd_feature_grid(grid, rows, cols)
+                mask_results = build_all_masks(
+                    inp["seqlist_path"], pixel_w=cols, pixel_h=rows,
+                    bin_w=1, bin_h=1, border=0, out_dir=out_dir,
+                )
+            else:
+                with open(inp["seqlist_path"], encoding="utf-8-sig") as f:
+                    sequence_list = [line.strip() for line in f if line.strip()]
+                self._render_dmd_sequence_list(sequence_list)
+                mask_results = build_all_masks_from_list(
+                    sequence_list,
+                    pixel_w=inp["pixel_w"], pixel_h=inp["pixel_h"],
+                    bin_w=inp["bin_w"], bin_h=inp["bin_h"], border=0,
+                    out_dir=out_dir,
+                    replicates=inp["replicates"], randomize=inp["randomize"],
+                )
+
             steps = build_dmd_array_steps(
                 mask_results, inp["dmd_protocol_dir"],
                 exposure_time_s=inp["exposure_time_s"], uv_current_amps=inp["uv_current_amps"],
