@@ -56,6 +56,20 @@ FLOW_DASH_SPEED_MIN = 6.0
 FLOW_DASH_SPEED_MAX = 18.0
 FLOW_DASH_SPEED_REF_RATE_UL_S = 50.0  # 이 근처 유량이면 "중간 속도"로 보이게 하는 기준값
 
+# ---- DMD UV 모듈(Flow Cell 위) 표시 설정 ----
+# Deprotection(DmdExposeStep)이 실제로 ctx.uv.on()~off() 구간을 실행하는
+# 동안에만 켜지고, 그 외 모든 Step(Wash/Oxidize/A·T·G·C 등)에서는 항상
+# 꺼진(회색) 상태 - "실제로 UV가 조사되는 구간과만" 맞물리게 하기 위해
+# _run_worker의 DmdExposeStep 분기에서만 _start_uv_indicator/
+# _stop_uv_indicator를 호출함.
+UV_IDLE_COLOR = "#d9d9d9"
+UV_IDLE_TEXT_COLOR = "#1a1a1a"
+UV_ACTIVE_COLOR = "#6a1fd0"
+UV_ACTIVE_COLOR_DIM = "#8b4fe0"      # 밝기를 두 톤으로 번갈아 "조사 중"임을 눈에 띄게 함
+UV_ACTIVE_TEXT_COLOR = "#ffffff"
+UV_BEAM_COLOR = "#b388ff"
+UV_PULSE_INTERVAL_MS = 400
+
 
 def compute_reagent_totals(steps: list) -> dict:
     """FluidStep들의 function_name별 amount_ul 합계. DmdExposeStep 등은 무시."""
@@ -802,6 +816,30 @@ class SynthesisTab:
         self.fluidic_canvas.create_text((fc_x0 + fc_x1) / 2, cy,
                                          text="FLOW\nCELL", font=("Segoe UI", 11, "bold"))
 
+        # DMD UV 모듈 - Flow Cell 바로 위에서 광조사하는 실제 배치를 그대로
+        # 반영. 평소엔 꺼진(회색) 상태로 그려두고, Deprotection 실행 중에만
+        # _start_uv_indicator가 보라색+빔으로 바꿈.
+        uv_h, uv_gap = 30.0, 15.0
+        uv_y1 = fc_y0 - uv_gap
+        uv_y0 = uv_y1 - uv_h
+        self.uv_box_id = self.fluidic_canvas.create_rectangle(
+            fc_x0, uv_y0, fc_x1, uv_y1, fill=UV_IDLE_COLOR, outline="#1a1a1a", width=2
+        )
+        self.uv_label_id = self.fluidic_canvas.create_text(
+            (fc_x0 + fc_x1) / 2, (uv_y0 + uv_y1) / 2,
+            text="UV", font=("Segoe UI", 10, "bold"), fill=UV_IDLE_TEXT_COLOR,
+        )
+        # 조사 빔(UV 박스 -> Flow Cell) - 평소엔 숨겨뒀다가(state="hidden")
+        # 조사 중에만 보이게 함
+        beam_margin_top, beam_margin_bottom = 15.0, 5.0
+        self.uv_beam_id = self.fluidic_canvas.create_polygon(
+            fc_x0 + beam_margin_top, uv_y1, fc_x1 - beam_margin_top, uv_y1,
+            fc_x1 - beam_margin_bottom, fc_y0, fc_x0 + beam_margin_bottom, fc_y0,
+            fill=UV_BEAM_COLOR, outline="", state="hidden",
+        )
+        self.uv_active = False
+        self.uv_pulse_bright = False
+
         waste_y0, waste_y1 = cy + 50, cy + 95
         fc_to_waste_path = self._chamfer_corners(
             [(fc_x1, cy), (waste_x0 + 45, cy), (waste_x0 + 45, waste_y0)], chamfer=14
@@ -997,6 +1035,31 @@ class SynthesisTab:
             self.fluidic_canvas.itemconfigure(label_id, fill=VALVE_IDLE_TEXT_COLOR)
         for border_id in self.pump_borders.values():
             self.fluidic_canvas.itemconfigure(border_id, outline=VALVE_IDLE_BORDER_COLOR)
+
+    def _start_uv_indicator(self):
+        """DmdExposeStep이 ctx.uv.on()을 부르는 구간과 맞춰서만 호출됨 -
+        UV 박스를 활성 색으로 바꾸고 빔을 보이게 한 뒤, 두 톤을 번갈아
+        보여주는 펄스로 "지금 실제 조사 중"임을 한눈에 알아보게 함."""
+        self.uv_active = True
+        self.uv_pulse_bright = True
+        self.fluidic_canvas.itemconfigure(self.uv_label_id, fill=UV_ACTIVE_TEXT_COLOR)
+        self.fluidic_canvas.itemconfigure(self.uv_beam_id, state="normal")
+        self._animate_uv_pulse()
+
+    def _animate_uv_pulse(self):
+        if not self.uv_active:
+            return
+        color = UV_ACTIVE_COLOR if self.uv_pulse_bright else UV_ACTIVE_COLOR_DIM
+        self.fluidic_canvas.itemconfigure(self.uv_box_id, fill=color)
+        self.fluidic_canvas.itemconfigure(self.uv_beam_id, fill=color)
+        self.uv_pulse_bright = not self.uv_pulse_bright
+        self.root.after(UV_PULSE_INTERVAL_MS, self._animate_uv_pulse)
+
+    def _stop_uv_indicator(self):
+        self.uv_active = False
+        self.fluidic_canvas.itemconfigure(self.uv_box_id, fill=UV_IDLE_COLOR)
+        self.fluidic_canvas.itemconfigure(self.uv_label_id, fill=UV_IDLE_TEXT_COLOR)
+        self.fluidic_canvas.itemconfigure(self.uv_beam_id, state="hidden")
 
     def _file_row(self, parent, label, var, is_dir):
         row = ttk.Frame(parent)
@@ -1292,11 +1355,14 @@ class SynthesisTab:
                     info = (f"Executing  |  Exposure: {step.exposure_time_s}s  |  "
                             f"UV: {step.uv_current_amps}A")
                     self.root.after(0, self._show_mask_image, step.mask_path, info)
+                    self.root.after(0, self._start_uv_indicator)
 
                 step.execute(ctx, pause_event=self.pause_event, stop_event=self.stop_event)
 
                 if isinstance(step, FluidStep):
                     self.root.after(0, self._stop_flow_animation)
+                elif isinstance(step, DmdExposeStep):
+                    self.root.after(0, self._stop_uv_indicator)
 
                 self.completed_duration_s += step_duration(step)
                 self.remaining_s = max(0.0, self.base_estimated_total_s - self.completed_duration_s)
@@ -1315,6 +1381,10 @@ class SynthesisTab:
         finally:
             exp_log.finish(status=status)
             self._log(f"=== Run finished (status: {status}) ===")
+            # DmdExposeStep 도중 예외가 나면 바로 아래의 _stop_uv_indicator
+            # 호출까지 못 가고 여기로 바로 빠지므로, UV 표시가 켜진 채로
+            # 남지 않도록 여기서도 한 번 더 꺼줌(멱등 - 이미 꺼져 있으면 무해)
+            self.root.after(0, self._stop_uv_indicator)
             self.root.after(0, self._on_run_finished, final_badge)
 
     def _on_run_finished(self, final_badge="IDLE"):
