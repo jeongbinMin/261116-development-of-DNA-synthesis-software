@@ -35,14 +35,6 @@ class EnvironmentTab:
         frame = ttk.LabelFrame(self.parent, text="System Configuration (devices_config.py)", padding=10)
         frame.pack(fill="x", padx=10, pady=10)
 
-        ttk.Label(
-            frame,
-            text="COM 포트는 컴퓨터마다 다를 수 있습니다 - 여기서 수정하고 "
-                 "Save를 누르면 이 컴퓨터에만 저장되고(device_overrides.json), "
-                 "코드(devices_config.py)는 그대로 유지됩니다.",
-            foreground="#666666", wraplength=700,
-        ).pack(anchor="w", pady=(0, 10))
-
         # ---- 밸브 ----
         valve_row = ttk.Frame(frame)
         valve_row.pack(fill="x", pady=(0, 10))
@@ -52,7 +44,7 @@ class EnvironmentTab:
         ttk.Label(valve_row, text="Address:").pack(side="left")
         self.valve_addr_var = tk.StringVar(value=str(cfg.VALVE_ADDRESS))
         ttk.Entry(valve_row, textvariable=self.valve_addr_var, width=6).pack(side="left", padx=(5, 20))
-        ttk.Label(valve_row, text=f"Baud rate: {cfg.BAUD_RATE} (fixed, 코드에서만 변경 가능)",
+        ttk.Label(valve_row, text=f"Baud rate: {cfg.BAUD_RATE} (fixed)",
                   foreground="#666666").pack(side="left")
 
         # ---- 펌프별 COM 포트 ----
