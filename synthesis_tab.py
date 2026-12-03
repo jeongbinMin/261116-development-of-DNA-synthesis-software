@@ -1306,6 +1306,17 @@ class SynthesisTab:
             return
         elapsed = time.time() - self.run_start_time
         self.card_vars["elapsed"].set(format_duration(elapsed))
+        # Remaining time도 Finish time과 같은 고정 기준(planned_finish_time)에서
+        # "지금"만 실시간으로 반영해서 매 tick마다 다시 계산함 - 예전처럼 스텝이
+        # 끝날 때만(completed_duration_s 갱신 시점) 값이 바뀌던 걸 고치는 것.
+        # 그렇게 하면 긴 스텝(예: 30초 노광) 도중에는 "남은 시간"이 멈춰서
+        # 마치 '전체 시간'인 것처럼 보이던 문제도 해결됨 - 매초 실제로 줄어듦.
+        # 일시정지 중에는 멈춰 둠(실제로 진행이 없으므로 줄어들면 안 됨) -
+        # Resume 시점에 planned_finish_time 자체가 멈춘 만큼 뒤로 밀리면서
+        # 자연히 다시 정확한 값으로 맞춰짐.
+        if not self.pause_event.is_set():
+            self.remaining_s = max(0.0, self.planned_finish_time - time.time())
+            self.card_vars["remaining"].set(format_duration(self.remaining_s))
         self.root.after(500, self._tick_elapsed)
 
     def _render_finish_est(self):
@@ -1499,9 +1510,11 @@ class SynthesisTab:
                 elif isinstance(step, DmdExposeStep):
                     self.root.after(0, self._stop_uv_indicator)
 
+                # completed_duration_s는 이제 Remaining time 표시에는 안 쓰고(그쪽은
+                # _tick_elapsed에서 planned_finish_time 기준으로 실시간 계산함),
+                # 진행률(%) 계산에만 사용함 - 이건 "완료된 스텝 수/시간" 기준
+                # 작업량 진행도라서 스텝 단위로 올라가는 게 자연스러움.
                 self.completed_duration_s += step_duration(step)
-                self.remaining_s = max(0.0, self.base_estimated_total_s - self.completed_duration_s)
-                self.root.after(0, self.card_vars["remaining"].set, format_duration(self.remaining_s))
                 percent = 0 if self.base_estimated_total_s <= 0 else min(
                     100, 100 * self.completed_duration_s / self.base_estimated_total_s)
                 self.root.after(0, self._set_overall_progress, percent)
