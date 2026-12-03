@@ -275,7 +275,7 @@ class SynthesisTab:
                          command=self._on_mode_change).grid(row=0, column=2, sticky="w")
 
         self.simulate_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(top, text="Simulation Mode (Mock, test without hardware)",
+        ttk.Checkbutton(top, text="Simulation Mode",
                         variable=self.simulate_var, command=self._on_simulate_change
                         ).grid(row=0, column=3, padx=20, sticky="w")
 
