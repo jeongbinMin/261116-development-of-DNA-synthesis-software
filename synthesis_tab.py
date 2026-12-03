@@ -486,14 +486,15 @@ class SynthesisTab:
         # 한눈에 구분됨 (하나의 "DMD Live Mask" 박스 안에 섞여 있지 않음).
         self.dmd_sequence_frame = ttk.LabelFrame(self.dmd_viewer_outer, text="Loaded Sequences", padding=8)
         self.dmd_sequence_text = tk.Text(
-            self.dmd_sequence_frame, height=7, width=40, wrap="none",
-            state="disabled", bg="white", font=("Consolas", 10)
+            self.dmd_sequence_frame, height=7, width=40, wrap="char",
+            state="disabled", bg="white", font=("Consolas", 11)
         )
         self.dmd_sequence_text.pack(fill="both", expand=True)
+        self.dmd_sequence_text.tag_configure("current", background="#333333", foreground="white")
         self.dmd_sequence_info_var = tk.StringVar(value="No sequence list loaded")
         ttk.Label(self.dmd_sequence_frame, textvariable=self.dmd_sequence_info_var,
                   font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 0))
-        self.loaded_dmd_sequence_list = []
+        self.loaded_dmd_step_bases = ""
 
         self.dmd_viewer_body = ttk.LabelFrame(self.dmd_viewer_outer, text="DMD Live Mask", padding=8)
 
@@ -545,32 +546,32 @@ class SynthesisTab:
             f"Base {index + 1}/{len(self.loaded_sequence)}: {self.loaded_sequence[index]}"
         )
 
-    def _render_dmd_sequence_list(self, sequence_list):
-        """DMD Array 모드에서 로드된 서열 목록 전체(한 줄에 서열 하나씩)를
-        그대로 보여줌 - Column 모드의 _render_sequence_view와 같은 역할."""
-        self.loaded_dmd_sequence_list = sequence_list
+    def _render_dmd_step_sequence(self, mask_results):
+        """DMD Array 모드에서 실제로 노광될 염기 순서(mask_results의 base를
+        순서대로 이어붙인 것)를 Column 모드의 _render_sequence_view와 같은
+        방식으로 보여줌 - 이게 바로 이 Run에서 "쭉 합성될 염기 서열"이고,
+        Deprotection(DmdExposeStep)이 한 스텝씩 실행될 때마다
+        _highlight_dmd_step으로 현재 염기 위치를 강조함(Column의
+        _highlight_sequence_base와 동일한 로직)."""
+        step_bases = "".join(base for base, _ in mask_results)
+        self.loaded_dmd_step_bases = step_bases
         self.dmd_sequence_text.configure(state="normal")
         self.dmd_sequence_text.delete("1.0", "end")
-        self.dmd_sequence_text.insert("1.0", "\n".join(sequence_list))
+        self.dmd_sequence_text.insert("1.0", step_bases)
         self.dmd_sequence_text.configure(state="disabled")
-        self.dmd_sequence_info_var.set(f"{len(sequence_list)} sequences loaded")
+        self.dmd_sequence_info_var.set(f"{len(mask_results)} steps planned")
 
-    def _render_dmd_feature_grid(self, grid, rows, cols):
-        """손으로 채운 Feature 격자 CSV를 로드했을 때(예: DPEG 데모) - 실제
-        서열 내용이 아니라 격자 모양 자체(어떤 칸이 채워져 있는지)를
-        ASCII로 보여줌. "정말 의도한 모양대로 로드됐는지"를 서열 글자보다
-        모양으로 확인하는 게 더 직관적이라 이렇게 함."""
-        self.loaded_dmd_sequence_list = grid
-        ascii_rows = []
-        for r in range(rows):
-            row_cells = grid[r * cols:(r + 1) * cols]
-            ascii_rows.append("".join("#" if cell else "." for cell in row_cells))
-        self.dmd_sequence_text.configure(state="normal")
-        self.dmd_sequence_text.delete("1.0", "end")
-        self.dmd_sequence_text.insert("1.0", "\n".join(ascii_rows))
-        self.dmd_sequence_text.configure(state="disabled")
-        active = sum(1 for cell in grid if cell)
-        self.dmd_sequence_info_var.set(f"Feature grid {cols}x{rows}  ({active} active)")
+    def _highlight_dmd_step(self, index: int):
+        """index번째(0-based) 노광 스텝의 염기를 강조 - Column 모드의
+        _highlight_sequence_base와 동일한 역할."""
+        if not self.loaded_dmd_step_bases or not (0 <= index < len(self.loaded_dmd_step_bases)):
+            return
+        self.dmd_sequence_text.tag_remove("current", "1.0", "end")
+        self.dmd_sequence_text.tag_add("current", f"1.{index}", f"1.{index + 1}")
+        self.dmd_sequence_text.see(f"1.{index}")
+        self.dmd_sequence_info_var.set(
+            f"Step {index + 1}/{len(self.loaded_dmd_step_bases)}: {self.loaded_dmd_step_bases[index]}"
+        )
 
     def _is_feature_grid_csv(self, path):
         """Sequence List 파일이 한 줄에 서열 하나(쉼표 없음)인지, 아니면
@@ -1387,7 +1388,6 @@ class SynthesisTab:
                 self._log(f"[DMD] Feature grid CSV detected ({cols}x{rows}) - "
                           f"rendered on the full {pixel_w}x{pixel_h} DMD resolution "
                           f"(Bin {bin_w}x{bin_h})")
-                self._render_dmd_feature_grid(grid, rows, cols)
                 mask_results = build_all_masks(
                     inp["seqlist_path"], pixel_w=pixel_w, pixel_h=pixel_h,
                     bin_w=bin_w, bin_h=bin_h, border=0, out_dir=out_dir,
@@ -1395,7 +1395,6 @@ class SynthesisTab:
             else:
                 with open(inp["seqlist_path"], encoding="utf-8-sig") as f:
                     sequence_list = [line.strip() for line in f if line.strip()]
-                self._render_dmd_sequence_list(sequence_list)
                 mask_results = build_all_masks_from_list(
                     sequence_list,
                     pixel_w=inp["pixel_w"], pixel_h=inp["pixel_h"],
@@ -1403,6 +1402,8 @@ class SynthesisTab:
                     out_dir=out_dir,
                     replicates=inp["replicates"], randomize=inp["randomize"],
                 )
+
+            self._render_dmd_step_sequence(mask_results)
 
             steps = build_dmd_array_steps(
                 mask_results, inp["dmd_protocol_dir"],
@@ -1462,6 +1463,11 @@ class SynthesisTab:
                     # Column 모드는 사이클 하나 = 염기 하나라서, 지금 사이클
                     # 인덱스가 그대로 서열에서의 염기 위치가 됨
                     self.root.after(0, self._highlight_sequence_base, cycle_index)
+                elif meta["synthesis_mode"] == DMD_ARRAY:
+                    # DMD Array도 사이클 하나 = 노광(Deprotection) 스텝 하나라서,
+                    # 지금 사이클 인덱스가 그대로 mask_results/Loaded Sequences에서의
+                    # 염기 위치가 됨 (Column과 동일한 로직)
+                    self.root.after(0, self._highlight_dmd_step, cycle_index)
 
                 if isinstance(step, FluidStep):
                     # 점선 이동 속도는 "이 스텝의 유량" 정도만 참고하는 시각
