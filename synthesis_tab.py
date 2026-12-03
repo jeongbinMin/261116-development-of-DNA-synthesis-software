@@ -1368,20 +1368,29 @@ class SynthesisTab:
                 # 사람이 손으로 채운 2차원 Feature 격자 CSV(예: DPEG 데모) -
                 # 한 줄에 서열 하나가 아니라 build_all_masks_from_list로는
                 # 처리할 수 없으므로, 격자를 그대로 읽는 build_all_masks를
-                # 씀. 격자 칸 수와 DMD Width/Height/Bin이 어긋나면 모양이
-                # 깨지므로, 격자 크기 그대로 DMD Width/Height를 맞추고
-                # Bin은 1x1(칸 하나 = 픽셀 하나)로 강제함.
+                # 씀. DMD Width/Height는 "실제 DMD 전체 해상도"(화면에 입력된
+                # 값, 예: 1920x1080) 그대로 두고, 그 전체 해상도를 격자
+                # 칸 수(cols x rows)로 나눈 몫을 Bin Width/Height로 삼아서,
+                # 격자 한 칸이 실제 DMD 전체 화면 위의 한 블록이 되게 함 -
+                # 그래야 DPEG 모양이 작은 23x7 캔버스가 아니라 DMD 전체
+                # 해상도 기준으로 확대되어 보임.
                 grid, rows, cols = load_feature_sequences(inp["seqlist_path"])
-                self.pixel_w_var.set(cols)
-                self.pixel_h_var.set(rows)
-                self.bin_w_var.set(1)
-                self.bin_h_var.set(1)
+                pixel_w, pixel_h = inp["pixel_w"], inp["pixel_h"]
+                bin_w, bin_h = pixel_w // cols, pixel_h // rows
+                if bin_w < 1 or bin_h < 1:
+                    raise ValueError(
+                        f"DMD resolution ({pixel_w}x{pixel_h}) is too small for this "
+                        f"feature grid ({cols}x{rows}); increase DMD Width/Height."
+                    )
+                self.bin_w_var.set(bin_w)
+                self.bin_h_var.set(bin_h)
                 self._log(f"[DMD] Feature grid CSV detected ({cols}x{rows}) - "
-                          f"DMD Width/Height/Bin auto-matched to the grid")
+                          f"rendered on the full {pixel_w}x{pixel_h} DMD resolution "
+                          f"(Bin {bin_w}x{bin_h})")
                 self._render_dmd_feature_grid(grid, rows, cols)
                 mask_results = build_all_masks(
-                    inp["seqlist_path"], pixel_w=cols, pixel_h=rows,
-                    bin_w=1, bin_h=1, border=0, out_dir=out_dir,
+                    inp["seqlist_path"], pixel_w=pixel_w, pixel_h=pixel_h,
+                    bin_w=bin_w, bin_h=bin_h, border=0, out_dir=out_dir,
                 )
             else:
                 with open(inp["seqlist_path"], encoding="utf-8-sig") as f:
