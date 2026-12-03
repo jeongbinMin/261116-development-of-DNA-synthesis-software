@@ -1278,9 +1278,17 @@ class SynthesisTab:
         self.run_start_time = time.time()
         self.timer_running = True
 
+        # Finish time은 시작 시점에 "시작 시각 + 전체 예정 소요시간"으로 딱 한 번
+        # 계산해서 고정해 둠 - 매번 "지금+남은시간"으로 다시 계산하면, Mock
+        # 모드에서는 스텝이 레시피에 적힌 시간보다 훨씬 빨리 끝나버려서(실제
+        # 경과시간과 남은시간 추정치가 서로 다른 기준이라) Finish time이 계속
+        # 들쭉날쭉 움직이는 것처럼 보였음. 이제는 실제로 일시정지(Pause)한
+        # 시간만큼만 뒤로 밀어주고(_on_pause), 그 외에는 고정값을 그대로 보여줌.
+        self.planned_finish_time = self.run_start_time + self.base_estimated_total_s
+
         self.card_vars["elapsed"].set(format_duration(0))
         self.card_vars["remaining"].set(format_duration(self.remaining_s))
-        self._set_finish_est(self.remaining_s)
+        self._render_finish_est()
         self._set_overall_progress(0)
         self._set_stage("Stage: Starting...")
         self.cycle_display_var.set(f"Cycle -/{self.cycle_total_cycles}")
@@ -1298,14 +1306,15 @@ class SynthesisTab:
             return
         elapsed = time.time() - self.run_start_time
         self.card_vars["elapsed"].set(format_duration(elapsed))
-        # Finish(Est.)는 "지금 + 남은 작업시간"이라, 일시정지 중에도 "지금"은
-        # 계속 흐르므로 여기서 매번 다시 계산해야 멈춰 보이지 않음
-        self._set_finish_est(self.remaining_s)
         self.root.after(500, self._tick_elapsed)
 
-    def _set_finish_est(self, remaining_s):
-        """남은시간을 '지금+남은시간' 시각으로 환산해서 보여줌 (예상 종료 시각)."""
-        self.card_vars["finish_est"].set(time.strftime("%H:%M:%S", time.localtime(time.time() + remaining_s)))
+    def _render_finish_est(self):
+        """self.planned_finish_time(고정값)을 시:분:초로 보여줌. 일시정지에서
+        돌아올 때(_on_pause)만 이 값 자체를 뒤로 밀고 다시 호출함 - 그 외에는
+        매 tick마다 다시 계산하지 않으므로 화면에서 흔들리지 않고 고정됨."""
+        self.card_vars["finish_est"].set(
+            time.strftime("%H:%M:%S", time.localtime(self.planned_finish_time))
+        )
 
     def _read_inputs(self):
         return dict(
@@ -1329,13 +1338,15 @@ class SynthesisTab:
 
     def _on_pause(self):
         if self.pause_event.is_set():
-            # 재개: 남은시간(remaining_s)은 멈춰있는 동안 그대로였으므로
-            # 그대로 두고, Finish time만 "지금 + 남은시간"으로 다시 계산되게
-            # 둠(_tick_elapsed가 0.5초마다 이미 갱신하고 있음)
+            # 재개: 실제로 멈춰 있던 시간만큼은 Finish time도 뒤로 밀려야
+            # 맞으므로(그 시간 동안은 아무 작업도 못 했으니까), 그 외에는 건드리지
+            # 않는 고정값(planned_finish_time)에 paused_for만큼만 더해줌
             self.pause_event.clear()
             if self.pause_start_time is not None:
                 paused_for = time.time() - self.pause_start_time
                 self.pause_start_time = None
+                self.planned_finish_time += paused_for
+                self._render_finish_est()
                 self._log(f"[Resumed - paused for {format_duration(paused_for)}]")
             self.pause_button.configure(text="⏸")
             self.set_status("RUNNING")
@@ -1491,7 +1502,6 @@ class SynthesisTab:
                 self.completed_duration_s += step_duration(step)
                 self.remaining_s = max(0.0, self.base_estimated_total_s - self.completed_duration_s)
                 self.root.after(0, self.card_vars["remaining"].set, format_duration(self.remaining_s))
-                self.root.after(0, self._set_finish_est, self.remaining_s)
                 percent = 0 if self.base_estimated_total_s <= 0 else min(
                     100, 100 * self.completed_duration_s / self.base_estimated_total_s)
                 self.root.after(0, self._set_overall_progress, percent)
