@@ -293,10 +293,14 @@ def bmp_to_payload(path, geom, resize=False, invert=False, lsb_first=False):
 
 # 5x7 block letters, drawn directly so no font file is needed. T/E/S are not
 # left-right symmetric (E, S), so a mirrored or flipped image is easy to spot.
+# D/P/G added for the Synthesis tab's "Test Pattern (DPEG)" button (synthesis_tab.py).
 FONT = {
     "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
     "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
     "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+    "G": [".####", "#....", "#....", "#..##", "#...#", "#...#", ".####"],
 }
 
 

@@ -61,14 +61,21 @@ FLOW_DASH_SPEED_REF_RATE_UL_S = 50.0  # 이 근처 유량이면 "중간 속도"�
 # 동안에만 켜지고, 그 외 모든 Step(Wash/Oxidize/A·T·G·C 등)에서는 항상
 # 꺼진(회색) 상태 - "실제로 UV가 조사되는 구간과만" 맞물리게 하기 위해
 # _run_worker의 DmdExposeStep 분기에서만 _start_uv_indicator/
-# _stop_uv_indicator를 호출함.
+# _stop_uv_indicator를 호출함. 깜빡이지 않는 고정색 하나로만 표시(펄스 없음).
 UV_IDLE_COLOR = "#d9d9d9"
 UV_IDLE_TEXT_COLOR = "#1a1a1a"
-UV_ACTIVE_COLOR = "#6a1fd0"
-UV_ACTIVE_COLOR_DIM = "#8b4fe0"      # 밝기를 두 톤으로 번갈아 "조사 중"임을 눈에 띄게 함
+UV_ACTIVE_COLOR = "#7c3fe0"
 UV_ACTIVE_TEXT_COLOR = "#ffffff"
-UV_BEAM_COLOR = "#b388ff"
-UV_PULSE_INTERVAL_MS = 400
+UV_BEAM_COLOR = "#d9c6ff"            # 박스보다 연한 라벤더색 - 아래로 내려와 Flow Cell에 "닿는" 느낌
+# Column 모드에서는 DMD/UV 자체를 안 쓰므로, 빈 펌프 슬롯("Empty")과 같은
+# 점선 테두리+흐린 글씨로 바꿔서 "이 모드에서는 비활성"임을 바로 알아보게 함
+UV_DISABLED_OUTLINE = "#bfbfbf"
+UV_DISABLED_TEXT_COLOR = "#9aa5b1"
+
+# DMD Live Mask 미리보기 박스의 최대 크기(px) - 실제 DMD 해상도(pixel_w_var/
+# pixel_h_var) 종횡비를 유지한 채 이 안에 꽉 차게 맞춤 (_dmd_preview_size)
+DMD_PREVIEW_MAX_W = 300
+DMD_PREVIEW_MAX_H = 170
 
 
 def compute_reagent_totals(steps: list) -> dict:
@@ -454,7 +461,7 @@ class SynthesisTab:
         # 내용물을 고정 크기 컨테이너(dmd_viewer_content) 안에 넣고
         # pack_propagate(False)로 안쪽 내용과 무관하게 바깥 크기를 고정함 -
         # 모드를 바꿔도 이 박스 크기 자체는 항상 동일하게 유지됨.
-        self.dmd_viewer_content = tk.Frame(self.dmd_viewer_frame, width=380, height=360)
+        self.dmd_viewer_content = tk.Frame(self.dmd_viewer_frame, width=380, height=420)
         self.dmd_viewer_content.pack(fill="both", expand=True)
         self.dmd_viewer_content.pack_propagate(False)
 
@@ -473,6 +480,21 @@ class SynthesisTab:
                   font=("Segoe UI", 9)).pack(anchor="w", pady=(5, 0))
         self.loaded_sequence = ""
 
+        # DMD Array 모드 전용: Column 모드의 "전체 서열" 표시와 같은 자리에,
+        # 위쪽엔 "로드된 서열 목록 전체"(한 줄에 서열 하나씩), 아래쪽엔
+        # 실제 DMD 마스크 이미지를 같이 보여줌 - 둘 다 한 화면에서 같이
+        # 확인할 수 있게 패널을 반으로 나눔.
+        self.dmd_sequence_frame = ttk.Frame(self.dmd_viewer_content)
+        self.dmd_sequence_text = tk.Text(
+            self.dmd_sequence_frame, height=7, width=40, wrap="none",
+            state="disabled", bg="white", font=("Consolas", 10)
+        )
+        self.dmd_sequence_text.pack(fill="both", expand=True)
+        self.dmd_sequence_info_var = tk.StringVar(value="No sequence list loaded")
+        ttk.Label(self.dmd_sequence_frame, textvariable=self.dmd_sequence_info_var,
+                  font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 6))
+        self.loaded_dmd_sequence_list = []
+
         self.dmd_viewer_body = ttk.Frame(self.dmd_viewer_content)
 
         self.dmd_image_label = tk.Label(self.dmd_viewer_body, bg="white",
@@ -488,6 +510,8 @@ class SynthesisTab:
         nav_row.pack(fill="x", pady=(5, 0))
         ttk.Button(nav_row, text="Previous", command=lambda: self._preview_mask(-1)).pack(side="left")
         ttk.Button(nav_row, text="Next", command=lambda: self._preview_mask(1)).pack(side="left", padx=5)
+        ttk.Button(nav_row, text="Test Pattern (DPEG)",
+                   command=self._on_dmd_test_pattern_dpeg).pack(side="left", padx=5)
 
         self.mask_results = []
         self.mask_preview_index = 0
@@ -495,13 +519,15 @@ class SynthesisTab:
 
     def _update_dmd_viewer_visibility(self):
         if self.mode_var.get() == COLUMN:
+            self.dmd_sequence_frame.pack_forget()
             self.dmd_viewer_body.pack_forget()
             self.dmd_viewer_frame.configure(text="Sequence Progress")
             self.sequence_view_frame.pack(fill="both", expand=True)
         else:
             self.sequence_view_frame.pack_forget()
             self.dmd_viewer_frame.configure(text="DMD Live Mask")
-            self.dmd_viewer_body.pack()
+            self.dmd_sequence_frame.pack(fill="both", expand=True, pady=(0, 6))
+            self.dmd_viewer_body.pack(fill="both", expand=True)
 
     def _render_sequence_view(self, sequence: str):
         """전체 서열을 보여주고, 아직 시작 전이라 강조 없이 그대로 표시."""
@@ -523,6 +549,16 @@ class SynthesisTab:
             f"Base {index + 1}/{len(self.loaded_sequence)}: {self.loaded_sequence[index]}"
         )
 
+    def _render_dmd_sequence_list(self, sequence_list):
+        """DMD Array 모드에서 로드된 서열 목록 전체(한 줄에 서열 하나씩)를
+        그대로 보여줌 - Column 모드의 _render_sequence_view와 같은 역할."""
+        self.loaded_dmd_sequence_list = sequence_list
+        self.dmd_sequence_text.configure(state="normal")
+        self.dmd_sequence_text.delete("1.0", "end")
+        self.dmd_sequence_text.insert("1.0", "\n".join(sequence_list))
+        self.dmd_sequence_text.configure(state="disabled")
+        self.dmd_sequence_info_var.set(f"{len(sequence_list)} sequences loaded")
+
     def _preview_mask(self, direction):
         if not self.mask_results:
             return
@@ -533,13 +569,50 @@ class SynthesisTab:
                                f"Mask {self.mask_preview_index + 1}/{len(self.mask_results)}  "
                                f"Base: {base}")
 
+    def _on_dmd_test_pattern_dpeg(self):
+        """지금 입력된 DMD Width/Height 그대로 'DPEG' 글자 BMP를 새로 만들어
+        미리보기에 띄우고, 연결된 DMD(Mock/실기)에도 그대로 띄움 - 실제
+        해상도로 글자가 잘 나오는지 한 번에 확인하는 용도. dmd_display.py의
+        text_image()(5x7 블록 폰트, Manual Control의 'Text (TEST)' 패턴과
+        같은 폰트)를 그대로 재사용함 - 폰트를 새로 만들 필요 없음."""
+        from dmd_display import text_image
+
+        cols, rows = self.pixel_w_var.get(), self.pixel_h_var.get()
+        out_dir = os.path.join("logs", "masks_tmp")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, f"test_dpeg_{cols}x{rows}.bmp")
+        text_image(cols, rows, text="DPEG").convert("RGB").save(path, "BMP")
+
+        self._show_mask_image(path, f"Test Pattern: DPEG  ({cols}x{rows})")
+
+        dmd = dmd_uv_state.dmd
+        if dmd is not None:
+            threading.Thread(target=self._dmd_test_display_worker, args=(dmd, path), daemon=True).start()
+
+    def _dmd_test_display_worker(self, dmd, path):
+        try:
+            dmd.display_image(path)
+        except Exception as e:
+            self._log(f"[DMD Test] Display failed: {e}")
+
+    def _dmd_preview_size(self):
+        """DMD Width/Height 입력값 그대로의 종횡비를 유지하면서, 미리보기
+        영역(DMD_PREVIEW_MAX_W x DMD_PREVIEW_MAX_H) 안에 꽉 차게 맞춘
+        (w, h)를 계산 - 전엔 썸네일 크기(280x200, 1.4:1)와 라벨 크기를
+        따로 고정해서 실제 DMD 해상도(예: 16:9)와 어긋나 보였음."""
+        w = max(1, self.pixel_w_var.get())
+        h = max(1, self.pixel_h_var.get())
+        scale = min(DMD_PREVIEW_MAX_W / w, DMD_PREVIEW_MAX_H / h)
+        return max(1, round(w * scale)), max(1, round(h * scale))
+
     def _show_mask_image(self, bmp_path, info_text):
         from PIL import Image, ImageTk
+        target_w, target_h = self._dmd_preview_size()
         try:
-            img = Image.open(bmp_path)
-            img.thumbnail((280, 200))
+            img = Image.open(bmp_path).resize((target_w, target_h), Image.NEAREST)
             self._dmd_photo = ImageTk.PhotoImage(img)
-            self.dmd_image_label.configure(image=self._dmd_photo, text="", width=280, height=200)
+            self.dmd_image_label.configure(image=self._dmd_photo, text="",
+                                            width=target_w, height=target_h)
         except Exception as e:
             self.dmd_image_label.configure(image="", text=f"(failed to load image: {e})")
         self.dmd_info_var.set(info_text)
@@ -818,8 +891,10 @@ class SynthesisTab:
 
         # DMD UV 모듈 - Flow Cell 바로 위에서 광조사하는 실제 배치를 그대로
         # 반영. 평소엔 꺼진(회색) 상태로 그려두고, Deprotection 실행 중에만
-        # _start_uv_indicator가 보라색+빔으로 바꿈.
-        uv_h, uv_gap = 30.0, 15.0
+        # _start_uv_indicator가 보라색+빔으로 바꿈. Flow Cell과 너무 붙어
+        # 있으면 "위에서 내려오는 빔"이라는 느낌이 잘 안 보여서, 갭을 넉넉히
+        # 둬 빔이 충분히 길게 Flow Cell까지 내려와 닿는 모양이 되게 함.
+        uv_h, uv_gap = 30.0, 40.0
         uv_y1 = fc_y0 - uv_gap
         uv_y0 = uv_y1 - uv_h
         self.uv_box_id = self.fluidic_canvas.create_rectangle(
@@ -838,7 +913,7 @@ class SynthesisTab:
             fill=UV_BEAM_COLOR, outline="", state="hidden",
         )
         self.uv_active = False
-        self.uv_pulse_bright = False
+        self._update_uv_mode_style()
 
         waste_y0, waste_y1 = cy + 50, cy + 95
         fc_to_waste_path = self._chamfer_corners(
@@ -1038,28 +1113,35 @@ class SynthesisTab:
 
     def _start_uv_indicator(self):
         """DmdExposeStep이 ctx.uv.on()을 부르는 구간과 맞춰서만 호출됨 -
-        UV 박스를 활성 색으로 바꾸고 빔을 보이게 한 뒤, 두 톤을 번갈아
-        보여주는 펄스로 "지금 실제 조사 중"임을 한눈에 알아보게 함."""
+        UV 박스와 빔을 고정된 활성색 하나로 바꿈(깜빡임 없음 - 예전엔 두
+        톤을 번갈아 보여주는 펄스였으나, 눈에 거슬린다는 피드백으로 제거)."""
         self.uv_active = True
-        self.uv_pulse_bright = True
+        self.fluidic_canvas.itemconfigure(self.uv_box_id, fill=UV_ACTIVE_COLOR)
         self.fluidic_canvas.itemconfigure(self.uv_label_id, fill=UV_ACTIVE_TEXT_COLOR)
-        self.fluidic_canvas.itemconfigure(self.uv_beam_id, state="normal")
-        self._animate_uv_pulse()
-
-    def _animate_uv_pulse(self):
-        if not self.uv_active:
-            return
-        color = UV_ACTIVE_COLOR if self.uv_pulse_bright else UV_ACTIVE_COLOR_DIM
-        self.fluidic_canvas.itemconfigure(self.uv_box_id, fill=color)
-        self.fluidic_canvas.itemconfigure(self.uv_beam_id, fill=color)
-        self.uv_pulse_bright = not self.uv_pulse_bright
-        self.root.after(UV_PULSE_INTERVAL_MS, self._animate_uv_pulse)
+        self.fluidic_canvas.itemconfigure(self.uv_beam_id, fill=UV_BEAM_COLOR, state="normal")
 
     def _stop_uv_indicator(self):
         self.uv_active = False
-        self.fluidic_canvas.itemconfigure(self.uv_box_id, fill=UV_IDLE_COLOR)
-        self.fluidic_canvas.itemconfigure(self.uv_label_id, fill=UV_IDLE_TEXT_COLOR)
         self.fluidic_canvas.itemconfigure(self.uv_beam_id, state="hidden")
+        self._update_uv_mode_style()
+
+    def _update_uv_mode_style(self):
+        """Column 모드에서는 UV/DMD 자체를 쓰지 않으므로, 빈 펌프
+        슬롯("Empty")과 같은 점선 테두리+흐린 글씨로 바꿔서 "이 모드에서는
+        비활성"임을 바로 알아보게 함. DMD Array 모드에서는 평소(꺼진) 상태인
+        회색 실선으로 되돌림. 조사 중(uv_active=True)일 때는 건드리지 않음."""
+        if self.uv_active:
+            return
+        if self.mode_var.get() == COLUMN:
+            self.fluidic_canvas.itemconfigure(
+                self.uv_box_id, fill="", outline=UV_DISABLED_OUTLINE, dash=(3, 2)
+            )
+            self.fluidic_canvas.itemconfigure(self.uv_label_id, fill=UV_DISABLED_TEXT_COLOR)
+        else:
+            self.fluidic_canvas.itemconfigure(
+                self.uv_box_id, fill=UV_IDLE_COLOR, outline="#1a1a1a", dash=()
+            )
+            self.fluidic_canvas.itemconfigure(self.uv_label_id, fill=UV_IDLE_TEXT_COLOR)
 
     def _file_row(self, parent, label, var, is_dir):
         row = ttk.Frame(parent)
@@ -1090,6 +1172,8 @@ class SynthesisTab:
         self._refresh_dmd_status()
         if hasattr(self, "dmd_viewer_body"):
             self._update_dmd_viewer_visibility()
+        if hasattr(self, "uv_box_id"):
+            self._update_uv_mode_style()
 
     def _refresh_dmd_status(self):
         """DMD/UV 연결 상태 표시 갱신 - dmd_uv_state가 바뀔 때마다(이 탭에서
@@ -1277,6 +1361,7 @@ class SynthesisTab:
 
             with open(inp["seqlist_path"], encoding="utf-8-sig") as f:
                 sequence_list = [line.strip() for line in f if line.strip()]
+            self._render_dmd_sequence_list(sequence_list)
 
             out_dir = os.path.join("logs", "masks_tmp")
             mask_results = build_all_masks_from_list(
